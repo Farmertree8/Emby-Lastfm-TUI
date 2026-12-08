@@ -1,5 +1,6 @@
 # Emby-Lastfm-TUI
 A simple Go program written by AI to play and scrobble music in your Emby server, with ~15MiB of RAM usage. 
+ 
 ver3.0: No longer scrobble due to API change in Lastfm's part, use pano scrobbler instead.
 
 *Other than compile it yourself, you can download the compiled version along with the config & Powershell script in the releases. (mpv is still required.)*

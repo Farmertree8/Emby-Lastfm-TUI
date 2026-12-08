@@ -22,8 +22,8 @@ type Model struct {
 	stack  []string
 	parent string
 
-	nowPlaying    string
-	pendingPlay   *emby.Item
+	nowPlaying  string
+	pendingPlay *emby.Item
 
 	progress      progress.Model
 	progressRatio float64
@@ -73,7 +73,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.progress.Width = msg.Width
 		m.list.SetSize(msg.Width, msg.Height-5)
-		return m, nil
+		return m, tea.ClearScreen
 
 	case trackChangeMsg:
 		m.nowPlaying = msg.name
@@ -106,7 +106,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			li = append(li, listItem(it))
 		}
 		m.list.SetItems(li)
-		return m, nil
+		m.list.Select(0)
+		return m, tea.ClearScreen
 
 	case tea.KeyMsg:
 
@@ -133,11 +134,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 				m.nowPlaying = selected.Name
 				go m.player.PlayMany(queue)
-				return m, nil
+				return m, tea.ClearScreen
 
 			case "s":
 				selected := *m.pendingPlay
-				rest := make([]emby.Item, 0, len(m.items)-1)
+				rest := make([]emby.Item, 0, len(m.items))
 				for _, it := range m.items {
 					if it.Id != selected.Id {
 						rest = append(rest, it)
@@ -148,11 +149,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.pendingPlay = nil
 				m.nowPlaying = selected.Name
 				go m.player.PlayMany(queue)
-				return m, nil
+				return m, tea.ClearScreen
 
 			case "esc":
 				m.pendingPlay = nil
-				return m, nil
+				return m, tea.ClearScreen
 			}
 			return m, nil
 		}
@@ -193,7 +194,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			item := m.items[idx]
 			if item.Type == "Audio" {
 				m.pendingPlay = &item
-				return m, nil
+				return m, tea.ClearScreen
 			}
 			m.stack = append(m.stack, m.parent)
 			m.parent = item.Id
@@ -201,8 +202,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	previousPage := m.list.Paginator.Page
+
 	var cmd tea.Cmd
 	m.list, cmd = m.list.Update(msg)
+
+	if m.list.Paginator.Page != previousPage {
+		// Pages can hold a different number of rows, so clear the
+		// screen to remove leftovers from the previous page.
+		return m, tea.Batch(cmd, tea.ClearScreen)
+	}
+
 	return m, cmd
 }
 

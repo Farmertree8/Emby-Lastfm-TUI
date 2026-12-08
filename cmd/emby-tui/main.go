@@ -1,15 +1,14 @@
 package main
 
 import (
- "log"
+	"log"
 
- "emby-tui-scrobbler/internal/config"
- "emby-tui-scrobbler/internal/emby"
- "emby-tui-scrobbler/internal/lastfm"
- "emby-tui-scrobbler/internal/player"
- "emby-tui-scrobbler/internal/ui"
+	"emby-tui-scrobbler/internal/config"
+	"emby-tui-scrobbler/internal/emby"
+	"emby-tui-scrobbler/internal/player"
+	"emby-tui-scrobbler/internal/ui"
 
- tea "github.com/charmbracelet/bubbletea"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func main() {
@@ -25,13 +24,7 @@ func main() {
 		cfg.UserID,
 	)
 
-	lastfmClient := lastfm.New(
-		cfg.LastFMApiKey,
-		cfg.LastFMSecret,
-		cfg.LastFMSessionKey,
-	)
-
-	p := player.New(embyClient, lastfmClient)
+	p := player.New(embyClient)
 
 	model := ui.NewModel(embyClient, p)
 

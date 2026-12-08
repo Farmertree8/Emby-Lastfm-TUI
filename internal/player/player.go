@@ -11,12 +11,16 @@ import (
 	"time"
 
 	"emby-tui-scrobbler/internal/emby"
-	"emby-tui-scrobbler/internal/lastfm"
 )
 
+const progressInterval = 10 * time.Second
+
+// playedThresholdPercent is the share of a track that must be played
+// before the track counts as played in Emby.
+const playedThresholdPercent = 90
+
 type Player struct {
-	emby   *emby.Client
-	lastfm *lastfm.Client
+	emby *emby.Client
 
 	mu      sync.Mutex
 	current *os.Process
@@ -28,88 +32,63 @@ type Player struct {
 	OnTrackChange func(name string, durationTicks int64)
 }
 
-func New(e *emby.Client, l *lastfm.Client) *Player {
+func New(e *emby.Client) *Player {
 	return &Player{
-		emby:   e,
-		lastfm: l,
+		emby: e,
 	}
 }
 
-func (p *Player) Play(item emby.Item) {
+// ticks converts a duration to Emby ticks (100 ns each).
+func ticks(d time.Duration) int64 {
+	return int64(d / 100)
+}
 
-	url := p.emby.StreamURL(item.Id)
+func (p *Player) playAndWait(item emby.Item, skip, stop <-chan struct{}) {
 
-	cmd := exec.Command("mpv", "--no-video", "--cover-art-auto=fuzzy", url)
+	cmd := exec.Command(
+		"mpv",
+		"--vo=null",
+		"--force-window=no",
+		"--cover-art-auto=fuzzy",
+		"--force-media-title="+item.Name,
+		p.emby.StreamURL(item.Id),
+	)
 
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
-
-	err := cmd.Start()
-	if err != nil {
-		log.Println("mpv failed:", err)
-		return
-	}
-
-	p.mu.Lock()
-	p.current = cmd.Process
-	p.mu.Unlock()
-
-	artist := ""
-	if len(item.Artists) > 0 {
-		artist = item.Artists[0]
-	}
-
-	start := time.Now().Unix()
-	duration := time.Duration(item.RunTimeTicks/10000000) * time.Second
-
-	p.lastfm.UpdateNowPlaying(item.Name, artist)
-
-	go func() {
-		time.Sleep(duration / 2)
-		p.lastfm.Scrobble(item.Name, artist, start)
-	}()
-
-	go cmd.Wait()
-}
-
-func (p *Player) playAndWait(item emby.Item) {
-
-	url := p.emby.StreamURL(item.Id)
-
-	cmd := exec.Command("mpv", "--no-video", "--cover-art-auto=fuzzy", url)
-
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
-
-	artist := ""
-	if len(item.Artists) > 0 {
-		artist = item.Artists[0]
-	}
-
-	start := time.Now().Unix()
-	duration := time.Duration(item.RunTimeTicks/10000000) * time.Second
-
-	p.lastfm.UpdateNowPlaying(item.Name, artist)
-
-	go func() {
-		time.Sleep(duration / 2)
-		p.lastfm.Scrobble(item.Name, artist, start)
-	}()
 
 	if err := cmd.Start(); err != nil {
 		log.Println("mpv error:", err)
 		return
 	}
 
+	started := time.Now()
+	duration := time.Duration(item.RunTimeTicks) * 100
+
 	p.mu.Lock()
 	p.current = cmd.Process
 	p.mu.Unlock()
 
+	p.emby.ReportStart(item.Id)
+
 	done := make(chan error, 1)
 	go func() {
 		done <- cmd.Wait()
+	}()
+
+	progressDone := make(chan struct{})
+	go func() {
+		t := time.NewTicker(progressInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				p.emby.ReportProgress(item.Id, ticks(time.Since(started)))
+			case <-progressDone:
+				return
+			}
+		}
 	}()
 
 	killMpv := func() {
@@ -118,21 +97,44 @@ func (p *Player) playAndWait(item emby.Item) {
 		<-done
 	}
 
+	var waitErr error
+
 	select {
-	case <-done:
+	case waitErr = <-done:
 		// finished naturally
-	case <-p.skip:
+	case <-skip:
 		killMpv()
-	case <-p.stop:
+	case <-stop:
 		killMpv()
+	}
+
+	close(progressDone)
+
+	position := time.Since(started)
+	if duration > 0 && position > duration {
+		position = duration
+	}
+
+	played := duration > 0 && position*100 >= duration*playedThresholdPercent
+	if played && waitErr == nil {
+		position = duration
+	}
+
+	p.emby.ReportStopped(item.Id, ticks(position))
+
+	if played {
+		p.emby.MarkPlayed(item.Id)
 	}
 }
 
 func (p *Player) PlayMany(items []emby.Item) {
 
+	skip := make(chan struct{}, 1)
+	stop := make(chan struct{})
+
 	p.mu.Lock()
-	p.skip = make(chan struct{}, 1)
-	p.stop = make(chan struct{})
+	p.skip = skip
+	p.stop = stop
 	p.stopped = false
 	p.mu.Unlock()
 
@@ -153,7 +155,7 @@ func (p *Player) PlayMany(items []emby.Item) {
 			p.OnTrackChange(it.Name, it.RunTimeTicks)
 		}
 
-		p.playAndWait(it)
+		p.playAndWait(it, skip, stop)
 	}
 
 	// Queue finished naturally

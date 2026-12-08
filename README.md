@@ -1,5 +1,6 @@
 # Emby-Lastfm-TUI
 A simple Go program written by AI to play and scrobble music in your Emby server, with ~15MiB of RAM usage. 
+ver3.0: No longer scrobble due to API change in Lastfm's part, use pano scrobbler instead.
 
 *Other than compile it yourself, you can download the compiled version along with the config & Powershell script in the releases. (mpv is still required.)*
 
@@ -52,12 +53,15 @@ After you run the PowerShell script, everything should be filled, and you are go
 - All others are written on there
 
 ## Known issues
-- Sometimes when switching pages, song lists misalign and text overlaps; press `?` twice to refresh it.
 - You can not select another song when another song is playing; press DEL before doing that
-- mpv might use a lot of RAM; installing "Mem Reduct" helps.
-- The shuffle mode sometimes shuffles too much, such is life, I suppose?
 - Change the font of the command window if some words refuse to render.
+- ~~Sometimes when switching pages, song lists misalign and text overlaps; press `?` twice to refresh it.~~
+    - Fixed in 3.0
 ### Changelog?
+- ver3.0
+    - Removed lastfm scrobbling
+    - Redraws TUI more
+    - Reports playback status to Emby server AFTER playing
 - ver2.1
     - Binary release
 - ver2.0
